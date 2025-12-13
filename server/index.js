@@ -38,8 +38,9 @@ async function init() {
 
   // WebSocket route for client connections
   fastify.register(async function (fastify) {
-    fastify.get('/ws', { websocket: true }, (connection, req) => {
-      const ws = connection.socket;
+    fastify.get('/ws', { websocket: true }, (socket, req) => {
+      // In Fastify @fastify/websocket, socket is the WebSocket directly
+      const ws = socket;
       let clientId = null;
 
       ws.on('message', async (message) => {
