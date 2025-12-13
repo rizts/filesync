@@ -1,4 +1,10 @@
-require('dotenv').config();
+// Load environment variables
+try {
+  require('dotenv').config();
+} catch (error) {
+  console.log('dotenv not found, using environment variables only');
+}
+
 const WebSocket = require('ws');
 const fs = require('fs/promises');
 const { createReadStream } = require('fs');
@@ -7,6 +13,7 @@ const path = require('path');
 // Configuration from environment variables
 const SERVER_URL = process.env.SERVER_URL || 'ws://localhost:3000/ws';
 const CLIENT_ID = process.env.CLIENT_ID || `client_${Math.random().toString(36).substr(2, 9)}`;
+const FILE_DIR = process.env.FILE_DIR || __dirname;
 const FILE_PATH = process.env.FILE_PATH || path.join(__dirname, 'data.bin');
 const CHUNK_SIZE = parseInt(process.env.CHUNK_SIZE || '1048576'); // Default 1MB
 const MAX_RECONNECT_ATTEMPTS = parseInt(process.env.MAX_RECONNECT_ATTEMPTS || '10');
@@ -48,7 +55,14 @@ function connect() {
       // Handle file request
       if (data.type === 'file_request') {
         console.log(`File request received: ${data.requestId}`);
-        await handleFileRequest(data.requestId);
+        const filename = data.filename || path.basename(FILE_PATH);
+        await handleFileRequest(data.requestId, filename);
+      }
+
+      // Handle file list request
+      if (data.type === 'file_list_request') {
+        console.log(`File list request received: ${data.requestId}`);
+        await handleFileListRequest(data.requestId);
       }
 
     } catch (error) {
@@ -66,13 +80,68 @@ function connect() {
   });
 }
 
-// Handle file request from server
-async function handleFileRequest(requestId) {
+// Handle file list request from server
+async function handleFileListRequest(requestId) {
   try {
+    const directory = FILE_DIR;
+    const files = await fs.readdir(directory);
+    
+    // Get file stats for each file
+    const fileList = await Promise.all(
+      files.map(async (filename) => {
+        try {
+          const filePath = path.join(directory, filename);
+          const stats = await fs.stat(filePath);
+          
+          // Only include regular files
+          if (stats.isFile()) {
+            return {
+              name: filename,
+              size: stats.size,
+              modified: stats.mtime,
+              path: filePath
+            };
+          }
+          return null;
+        } catch (error) {
+          return null;
+        }
+      })
+    );
+
+    // Filter out null values and sort by name
+    const validFiles = fileList.filter(f => f !== null).sort((a, b) => a.name.localeCompare(b.name));
+
+    console.log(`Sending file list: ${validFiles.length} files found`);
+
+    // Send file list to server
+    ws.send(JSON.stringify({
+      type: 'file_list',
+      requestId: requestId,
+      files: validFiles
+    }));
+
+  } catch (error) {
+    console.error('Error handling file list request:', error);
+    
+    // Send error to server
+    ws.send(JSON.stringify({
+      type: 'error',
+      requestId: requestId,
+      message: error.message
+    }));
+  }
+}
+
+// Handle file request from server
+async function handleFileRequest(requestId, filename) {
+  try {
+    // Construct file path
+    const filePath = path.join(FILE_DIR, filename);
+    
     // Check if file exists
-    const stats = await fs.stat(FILE_PATH);
+    const stats = await fs.stat(filePath);
     const fileSize = stats.size;
-    const filename = path.basename(FILE_PATH);
     const totalChunks = Math.ceil(fileSize / CHUNK_SIZE);
 
     console.log(`Preparing to send file: ${filename}`);
@@ -90,7 +159,7 @@ async function handleFileRequest(requestId) {
     }));
 
     // Send file in chunks
-    await sendFileInChunks(requestId, fileSize, totalChunks);
+    await sendFileInChunks(requestId, filePath, fileSize, totalChunks);
 
     // Send completion message
     ws.send(JSON.stringify({
@@ -113,9 +182,9 @@ async function handleFileRequest(requestId) {
 }
 
 // Send file in chunks
-function sendFileInChunks(requestId, fileSize, totalChunks) {
+function sendFileInChunks(requestId, filePath, fileSize, totalChunks) {
   return new Promise((resolve, reject) => {
-    const stream = createReadStream(FILE_PATH, { highWaterMark: CHUNK_SIZE });
+    const stream = createReadStream(filePath, { highWaterMark: CHUNK_SIZE });
     let chunkIndex = 0;
     let sentBytes = 0;
 
@@ -218,8 +287,17 @@ process.on('SIGINT', () => {
 async function init() {
   console.log('Starting client...');
   console.log(`Client ID: ${CLIENT_ID}`);
-  console.log(`File path: ${FILE_PATH}`);
+  console.log(`File directory: ${FILE_DIR}`);
   console.log(`Server URL: ${SERVER_URL}`);
+  
+  // Ensure file directory exists
+  try {
+    await fs.mkdir(FILE_DIR, { recursive: true });
+    console.log(`File directory ready: ${FILE_DIR}`);
+  } catch (error) {
+    console.error(`Failed to create directory ${FILE_DIR}:`, error.message);
+    process.exit(1);
+  }
   
   await ensureDataFile();
   connect();

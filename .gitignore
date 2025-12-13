@@ -3,6 +3,7 @@ server/downloads/*
 server/.env
 
 client/node_modules/
+client/data/*
 client/.env
 
 .env

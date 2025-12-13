@@ -44,7 +44,8 @@ services:
       # Client Configuration
       - CLIENT_ID=restaurant-001
       # File Configuration
-      - FILE_PATH=/app/data.bin
+      - FILE_DIR=/app/data
+      - FILE_PATH=/app/data/data.bin
       - CHUNK_SIZE=1048576
       # Auto-create file
       - AUTO_CREATE_FILE=true
@@ -73,7 +74,8 @@ services:
     environment:
       - SERVER_URL=ws://server:3000/ws
       - CLIENT_ID=restaurant-002
-      - FILE_PATH=/app/data.bin
+      - FILE_DIR=/app/data
+      - FILE_PATH=/app/data/data.bin
       - CHUNK_SIZE=1048576
       - AUTO_CREATE_FILE=true
       - AUTO_CREATE_FILE_SIZE=104857600

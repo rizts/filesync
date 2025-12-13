@@ -1,4 +1,10 @@
-require('dotenv').config();
+// Load environment variables
+try {
+  require('dotenv').config();
+} catch (error) {
+  console.log('dotenv not found, using environment variables only');
+}
+
 const fastify = require('fastify')({ 
   logger: process.env.ENABLE_LOGGING === 'true' 
 });
@@ -76,6 +82,15 @@ async function init() {
               const filePath = path.join(DOWNLOAD_DIR, `${clientId}_${data.filename}`);
               transfer.writeStream = createWriteStream(filePath);
               transfer.filePath = filePath;
+            }
+          }
+
+          // Handle file list response
+          if (data.type === 'file_list') {
+            const transfer = activeTransfers.get(data.requestId);
+            if (transfer && transfer.resolve) {
+              transfer.resolve(data.files);
+              activeTransfers.delete(data.requestId);
             }
           }
 
@@ -166,8 +181,8 @@ async function init() {
     };
   });
 
-  // Download file from client
-  fastify.post('/api/download', async (request, reply) => {
+  // List files from client
+  fastify.post('/api/list-files', async (request, reply) => {
     const { clientId } = request.body;
 
     if (!clientId) {
@@ -184,7 +199,45 @@ async function init() {
     }
 
     try {
-      const result = await requestFileFromClient(clientId, ws);
+      const files = await requestFileListFromClient(clientId, ws);
+      return {
+        success: true,
+        clientId: clientId,
+        files: files
+      };
+    } catch (error) {
+      return reply.code(500).send({
+        error: error.message,
+        clientId: clientId
+      });
+    }
+  });
+
+  // Download specific file from client
+  fastify.post('/api/download', async (request, reply) => {
+    const { clientId, filename } = request.body;
+
+    if (!clientId) {
+      return reply.code(400).send({
+        error: 'clientId is required'
+      });
+    }
+
+    if (!filename) {
+      return reply.code(400).send({
+        error: 'filename is required'
+      });
+    }
+
+    const ws = clients.get(clientId);
+    if (!ws) {
+      return reply.code(404).send({
+        error: `Client ${clientId} not connected`
+      });
+    }
+
+    try {
+      const result = await requestFileFromClient(clientId, ws, filename);
       return {
         success: true,
         message: 'File downloaded successfully',
@@ -206,12 +259,12 @@ async function init() {
   console.log(`Download directory: ${DOWNLOAD_DIR}`);
 }
 
-// Request file from client
-function requestFileFromClient(clientId, ws) {
+// Request file list from client
+function requestFileListFromClient(clientId, ws) {
   return new Promise((resolve, reject) => {
     const requestId = generateRequestId();
     
-    // Store transfer state
+    // Store request state
     activeTransfers.set(requestId, {
       clientId,
       requestId,
@@ -220,10 +273,42 @@ function requestFileFromClient(clientId, ws) {
       startTime: Date.now()
     });
 
+    // Send file list request to client
+    ws.send(JSON.stringify({
+      type: 'file_list_request',
+      requestId: requestId
+    }));
+
+    // Set timeout
+    setTimeout(() => {
+      if (activeTransfers.has(requestId)) {
+        activeTransfers.delete(requestId);
+        reject(new Error('File list request timeout'));
+      }
+    }, 30000); // 30 seconds timeout for list
+  });
+}
+
+// Request file from client
+function requestFileFromClient(clientId, ws, filename) {
+  return new Promise((resolve, reject) => {
+    const requestId = generateRequestId();
+    
+    // Store transfer state
+    activeTransfers.set(requestId, {
+      clientId,
+      requestId,
+      filename,
+      resolve,
+      reject,
+      startTime: Date.now()
+    });
+
     // Send file request to client
     ws.send(JSON.stringify({
       type: 'file_request',
-      requestId: requestId
+      requestId: requestId,
+      filename: filename
     }));
 
     // Set timeout

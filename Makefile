@@ -29,7 +29,8 @@ help:
 	@echo "  make shell-server   - Enter server container shell"
 	@echo "  make shell-client   - Enter client container shell"
 	@echo "  make cli-list       - List connected clients"
-	@echo "  make cli-download CLIENT_ID=<id>  - Download from client"
+	@echo "  make cli-files CLIENT_ID=<id>  - List files on client"
+	@echo "  make cli-download CLIENT_ID=<id> FILENAME=<file>  - Download file"
 	@echo ""
 	@echo "Scaling:"
 	@echo "  make scale-clients N=5  - Scale to N clients"
@@ -81,15 +82,28 @@ shell-client:
 	$(DOCKER_COMPOSE) exec client-1 sh
 
 cli-list:
-	$(DOCKER_COMPOSE) exec server node cli.js list
+	$(DOCKER_COMPOSE) exec server node cli.js clients
+
+cli-files:
+	@if [ -z "$(CLIENT_ID)" ]; then \
+		echo "Error: CLIENT_ID not specified"; \
+		echo "Usage: make cli-files CLIENT_ID=restaurant-001"; \
+		exit 1; \
+	fi
+	$(DOCKER_COMPOSE) exec server node cli.js files $(CLIENT_ID)
 
 cli-download:
 	@if [ -z "$(CLIENT_ID)" ]; then \
 		echo "Error: CLIENT_ID not specified"; \
-		echo "Usage: make cli-download CLIENT_ID=restaurant-001"; \
+		echo "Usage: make cli-download CLIENT_ID=restaurant-001 FILENAME=data.bin"; \
 		exit 1; \
 	fi
-	$(DOCKER_COMPOSE) exec server node cli.js download $(CLIENT_ID)
+	@if [ -z "$(FILENAME)" ]; then \
+		echo "Error: FILENAME not specified"; \
+		echo "Usage: make cli-download CLIENT_ID=restaurant-001 FILENAME=data.bin"; \
+		exit 1; \
+	fi
+	$(DOCKER_COMPOSE) exec server node cli.js download $(CLIENT_ID) $(FILENAME)
 
 # Scaling
 scale-clients:
