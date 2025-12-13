@@ -75,13 +75,13 @@ nano server/.env
 nano client/.env
 
 # Start everything with Docker Compose
-docker-compose up -d
+docker compose up -d
 
 # View logs
-docker-compose logs -f
+docker compose logs -f
 
 # Stop everything
-docker-compose down
+docker compose down
 ```
 
 #### Running Individual Containers
@@ -91,7 +91,7 @@ docker-compose down
 cd server
 
 # Build image
-docker build -t filesync-server .
+docker build -t file-transfer-server .
 
 # Run container
 docker run -d \
@@ -99,7 +99,7 @@ docker run -d \
   -p 3000:3000 \
   -v $(pwd)/downloads:/app/downloads \
   --env-file .env \
-  filesync-server
+  file-transfer-server
 
 # View logs
 docker logs -f transfer-server
@@ -110,14 +110,14 @@ docker logs -f transfer-server
 cd client
 
 # Build image
-docker build -t filesync-client .
+docker build -t file-transfer-client .
 
 # Run container
 docker run -d \
   --name transfer-client-001 \
   --env-file .env \
   -e CLIENT_ID=restaurant-001 \
-  filesync-client
+  file-transfer-client
 
 # View logs
 docker logs -f transfer-client-001
@@ -126,9 +126,9 @@ docker logs -f transfer-client-001
 **Multiple Clients:**
 ```bash
 # Start multiple clients with different IDs
-docker run -d --name client-001 -e CLIENT_ID=restaurant-001 --env-file .env filesync-client
-docker run -d --name client-002 -e CLIENT_ID=restaurant-002 --env-file .env filesync-client
-docker run -d --name client-003 -e CLIENT_ID=restaurant-003 --env-file .env filesync-client
+docker run -d --name client-001 -e CLIENT_ID=restaurant-001 --env-file .env file-transfer-client
+docker run -d --name client-002 -e CLIENT_ID=restaurant-002 --env-file .env file-transfer-client
+docker run -d --name client-003 -e CLIENT_ID=restaurant-003 --env-file .env file-transfer-client
 ```
 
 ### Method 2: Manual Installation (Node.js)
@@ -190,7 +190,8 @@ SERVER_URL=ws://localhost:3000/ws    # WebSocket URL
 CLIENT_ID=restaurant-001             # Unique client identifier
 
 # File Configuration
-FILE_PATH=./data.bin                 # Path to file to send
+FILE_DIR=./data                      # Directory to scan for files (auto-created)
+FILE_PATH=./data/data.bin            # Default file path
 CHUNK_SIZE=1048576                   # Chunk size (1MB)
 
 # Auto-create file
@@ -210,27 +211,27 @@ RECONNECT_BASE_DELAY=1000            # Base delay in ms
 
 ```bash
 # Start all services (server + clients)
-docker-compose up -d
+docker compose up -d
 
 # Start only server
-docker-compose up -d server
+docker compose up -d server
 
 # Start specific client
-docker-compose up -d client-1
+docker compose up -d client-1
 
 # View logs
-docker-compose logs -f server
-docker-compose logs -f client-1
+docker compose logs -f server
+docker compose logs -f client-1
 
 # Check status
-docker-compose ps
+docker compose ps
 ```
 
 #### Scaling Clients
 
 ```bash
 # Scale to multiple clients
-docker-compose up -d --scale client-1=3
+docker compose up -d --scale client-1=3
 
 # Or add more clients in docker-compose.yml
 ```
@@ -249,25 +250,26 @@ docker exec -it <container-name> curl http://server:3000/api/clients
 
 ```bash
 # Execute CLI commands inside server container
-docker exec -it transfer-server node cli.js list
-docker exec -it transfer-server node cli.js download restaurant-001
+docker exec -it transfer-server node cli.js clients
+docker exec -it transfer-server node cli.js files restaurant-001
+docker exec -it transfer-server node cli.js download restaurant-001 data.bin
 
 # Or enter the container
 docker exec -it transfer-server sh
-node cli.js list
+node cli.js clients
 ```
 
 #### Managing Docker Containers
 
 ```bash
 # Stop all containers
-docker-compose down
+docker compose down
 
 # Stop and remove volumes
-docker-compose down -v
+docker compose down -v
 
 # Restart specific service
-docker-compose restart server
+docker compose restart server
 
 # View resource usage
 docker stats
@@ -338,13 +340,18 @@ node index.js
 #### Method 1: REST API
 
 ```bash
-# Download file from a specific client
-curl -X POST http://localhost:3000/api/download \
+# List connected clients
+curl http://localhost:3000/api/clients
+
+# List files on a specific client
+curl -X POST http://localhost:3000/api/list-files \
   -H "Content-Type: application/json" \
   -d '{"clientId": "restaurant-001"}'
 
-# List connected clients
-curl http://localhost:3000/api/clients
+# Download specific file from client
+curl -X POST http://localhost:3000/api/download \
+  -H "Content-Type: application/json" \
+  -d '{"clientId": "restaurant-001", "filename": "sales-2024.csv"}'
 ```
 
 #### Method 2: CLI Command
@@ -352,11 +359,14 @@ curl http://localhost:3000/api/clients
 ```bash
 cd server
 
-# Download from a specific client
-node cli.js download restaurant-001
-
 # List all connected clients
-node cli.js list
+node cli.js clients
+
+# List files on a specific client
+node cli.js files restaurant-001
+
+# Download specific file from client
+node cli.js download restaurant-001 sales-2024.csv
 
 # Show help
 node cli.js help
@@ -462,7 +472,8 @@ Health check endpoint.
 |----------|---------|-------------|
 | `SERVER_URL` | ws://localhost:3000/ws | Server WebSocket URL |
 | `CLIENT_ID` | Auto-generated | Unique client identifier |
-| `FILE_PATH` | ./data.bin | Path to file to transfer |
+| `FILE_DIR` | ./data | Directory to scan for files (auto-created) |
+| `FILE_PATH` | ./data/data.bin | Path to default file |
 | `CHUNK_SIZE` | 1048576 | Transfer chunk size (1MB) |
 | `AUTO_CREATE_FILE` | true | Create sample file if missing |
 | `AUTO_CREATE_FILE_SIZE` | 104857600 | Sample file size (100MB) |
@@ -490,40 +501,74 @@ The system uses a custom protocol over WebSocket:
 }
 ```
 
-2. **Request**: Server sends file request
+2. **File List Request**: Server requests list of available files
 ```json
 {
-  "type": "file_request",
+  "type": "file_list_request",
   "requestId": "req_1234567890_abc123"
 }
 ```
 
-3. **Metadata**: Client responds with file info
+3. **File List Response**: Client responds with available files
 ```json
 {
-  "type": "file_metadata",
+  "type": "file_list",
   "requestId": "req_1234567890_abc123",
-  "filename": "data.bin",
-  "size": 104857600,
-  "chunks": 100
+  "files": [
+    {
+      "name": "data.bin",
+      "size": 104857600,
+      "modified": "2024-01-15T10:00:00.000Z",
+      "path": "/app/data.bin"
+    }
+  ]
 }
 ```
 
-4. **Chunks**: Client sends file in chunks
+4. **File Request**: Server requests specific file
+```json
+{
+  "type": "file_request",
+  "requestId": "req_1234567890_def456",
+  "filename": "sales-2024.csv"
+}
+```
+
+5. **Metadata**: Client responds with file info
+```json
+{
+  "type": "file_metadata",
+  "requestId": "req_1234567890_def456",
+  "filename": "sales-2024.csv",
+  "size": 2048576,
+  "chunks": 2
+}
+```
+
+6. **Chunks**: Client sends file in chunks
 ```json
 {
   "type": "file_chunk",
-  "requestId": "req_1234567890_abc123",
+  "requestId": "req_1234567890_def456",
   "chunkIndex": 0,
   "data": "base64-encoded-data"
 }
 ```
 
-5. **Complete**: Final confirmation
+7. **Complete**: Final confirmation
 ```json
 {
   "type": "file_complete",
-  "requestId": "req_1234567890_abc123"
+  "requestId": "req_1234567890_def456"
+}
+```
+
+8. **Error**: Error notification
+```json
+{
+  "type": "error",
+  "requestId": "req_1234567890_def456",
+  "message": "File not found"
 }
 ```
 
@@ -540,7 +585,7 @@ version: '3.8'
 
 services:
   server:
-    image: filesync-server:latest
+    image: file-transfer-server:latest
     build:
       context: ./server
       dockerfile: Dockerfile
@@ -575,14 +620,14 @@ networks:
 **Deploy:**
 ```bash
 # Build and start
-docker-compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml up -d
 
 # View logs
-docker-compose -f docker-compose.prod.yml logs -f
+docker compose -f docker-compose.prod.yml logs -f
 
 # Update deployment
-docker-compose -f docker-compose.prod.yml pull
-docker-compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
 ```
 
 #### 2. Client Deployment with Docker
@@ -610,7 +655,7 @@ CMD ["node", "index.js"]
 
 ```bash
 # Build image
-docker build -t filesync-client:latest ./client
+docker build -t file-transfer-client:latest ./client
 
 # Deploy to different locations
 docker run -d \
@@ -620,7 +665,7 @@ docker run -d \
   -e CLIENT_ID=restaurant-tokyo-001 \
   -e FILE_PATH=/app/data/export.bin \
   -v /path/to/data:/app/data \
-  filesync-client:latest
+  file-transfer-client:latest
 
 docker run -d \
   --name client-osaka-001 \
@@ -629,7 +674,7 @@ docker run -d \
   -e CLIENT_ID=restaurant-osaka-001 \
   -e FILE_PATH=/app/data/export.bin \
   -v /path/to/data:/app/data \
-  filesync-client:latest
+  file-transfer-client:latest
 ```
 
 #### 3. Using Docker Swarm (Multi-host)
@@ -650,7 +695,7 @@ version: '3.8'
 
 services:
   server:
-    image: your-registry/filesync-server:latest
+    image: your-registry/file-transfer-server:latest
     ports:
       - "443:3000"
     environment:
@@ -669,7 +714,7 @@ services:
       - transfer-net
 
   client:
-    image: your-registry/filesync-client:latest
+    image: your-registry/file-transfer-client:latest
     environment:
       - SERVER_URL=wss://api.yourdomain.com/ws
     deploy:
@@ -714,7 +759,7 @@ spec:
     spec:
       containers:
       - name: server
-        image: your-registry/filesync-server:latest
+        image: your-registry/file-transfer-server:latest
         ports:
         - containerPort: 3000
         env:
@@ -763,7 +808,7 @@ spec:
     spec:
       containers:
       - name: client
-        image: your-registry/filesync-client:latest
+        image: your-registry/file-transfer-client:latest
         env:
         - name: SERVER_URL
           value: "ws://transfer-server-service/ws"
@@ -800,7 +845,7 @@ ENABLE_LOGGING=true
 2. **Use process manager (PM2)**
 ```bash
 npm install -g pm2
-pm2 start index.js --name filesync-server
+pm2 start index.js --name file-transfer-server
 pm2 save
 pm2 startup
 ```
@@ -847,8 +892,8 @@ After=network.target
 [Service]
 Type=simple
 User=app
-WorkingDirectory=/opt/filesync-client
-EnvironmentFile=/opt/filesync-client/.env
+WorkingDirectory=/opt/file-transfer-client
+EnvironmentFile=/opt/file-transfer-client/.env
 ExecStart=/usr/bin/node index.js
 Restart=always
 
@@ -1012,10 +1057,10 @@ CHUNK_SIZE=524288  # 512KB
 docker builder prune -a
 
 # Rebuild without cache
-docker build --no-cache -t filesync-server ./server
+docker build --no-cache -t file-transfer-server ./server
 
 # Check Dockerfile path
-docker build -f server/Dockerfile -t filesync-server ./server
+docker build -f server/Dockerfile -t file-transfer-server ./server
 ```
 
 #### Cannot Access Server from Host
@@ -1053,15 +1098,15 @@ docker exec transfer-server ls -la /app
 docker cp transfer-server:/app/downloads ./local-downloads
 
 # Restart specific service
-docker-compose restart server
+docker compose restart server
 
 # Force recreate containers
-docker-compose up -d --force-recreate
+docker compose up -d --force-recreate
 
 # Remove everything and start fresh
-docker-compose down -v
+docker compose down -v
 docker system prune -a
-docker-compose up -d
+docker compose up -d
 ```
 
 ## Environment Variables Priority
@@ -1132,8 +1177,8 @@ networks:
 
 **Start development environment:**
 ```bash
-docker-compose up -d
-docker-compose logs -f
+docker compose up -d
+docker compose logs -f
 ```
 
 ### Docker Production Setup
@@ -1144,7 +1189,7 @@ version: '3.8'
 
 services:
   server:
-    image: your-registry.com/filesync-server:latest
+    image: your-registry.com/file-transfer-server:latest
     ports:
       - "443:3000"
     environment:
@@ -1179,7 +1224,7 @@ networks:
 
 **Deploy:**
 ```bash
-docker-compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml up -d
 ```
 
 ### Multiple Locations with Docker
@@ -1193,7 +1238,7 @@ docker run -d \
   -e PORT=3000 \
   -e HOST=0.0.0.0 \
   -v /data/tokyo/downloads:/app/downloads \
-  filesync-server
+  file-transfer-server
 
 # Tokyo clients
 for i in {1..5}; do
@@ -1201,7 +1246,7 @@ for i in {1..5}; do
     --name client-tokyo-00$i \
     -e SERVER_URL=ws://server-tokyo:3000/ws \
     -e CLIENT_ID=tokyo-restaurant-00$i \
-    filesync-client
+    file-transfer-client
 done
 ```
 
@@ -1213,7 +1258,7 @@ for i in {1..3}; do
     --name client-osaka-00$i \
     -e SERVER_URL=wss://tokyo-server.example.com/ws \
     -e CLIENT_ID=osaka-restaurant-00$i \
-    filesync-client
+    file-transfer-client
 done
 ```
 
@@ -1235,20 +1280,20 @@ jobs:
       
       - name: Build Server Image
         run: |
-          docker build -t ${{ secrets.REGISTRY }}/filesync-server:latest ./server
-          docker push ${{ secrets.REGISTRY }}/filesync-server:latest
+          docker build -t ${{ secrets.REGISTRY }}/file-transfer-server:latest ./server
+          docker push ${{ secrets.REGISTRY }}/file-transfer-server:latest
       
       - name: Build Client Image
         run: |
-          docker build -t ${{ secrets.REGISTRY }}/filesync-client:latest ./client
-          docker push ${{ secrets.REGISTRY }}/filesync-client:latest
+          docker build -t ${{ secrets.REGISTRY }}/file-transfer-client:latest ./client
+          docker push ${{ secrets.REGISTRY }}/file-transfer-client:latest
       
       - name: Deploy to Production
         run: |
           ssh ${{ secrets.PROD_SERVER }} "
             cd /opt/file-transfer &&
-            docker-compose pull &&
-            docker-compose up -d
+            docker compose pull &&
+            docker compose up -d
           "
 ```
 
