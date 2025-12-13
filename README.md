@@ -1,5 +1,7 @@
 # Cloud-to-Client File Transfer System
 
+This project is a proof-of-concept intended to demonstrate system design and communication patterns, not a production-ready system.
+
 A robust solution for downloading files from on-premise clients to a cloud server using WebSocket reverse connections with Fastify.
 
 ## Architecture Overview
@@ -15,6 +17,19 @@ This system uses a **reverse connection pattern** where clients establish persis
 │  - File Store   │◄────── File Chunks ─────────│  - data.bin      │
 └─────────────────┘                             └──────────────────┘
 ```
+
+## Design Trade-offs
+
+This implementation uses WebSocket-based reverse connections to simplify NAT traversal and enable server-initiated actions. 
+Alternative approaches such as message queues (MQTT, AMQP) or polling-based agents were considered but not implemented to keep the solution lightweight and focused.
+
+WebSocket was chosen for:
+- Low latency bidirectional communication
+- Simpler operational overhead for a proof-of-concept
+- Suitability for long-lived client connections
+
+In a large-scale production environment, message brokers or event-driven architectures could be introduced for better scalability and resilience.
+
 
 ## Features
 
@@ -913,6 +928,10 @@ WantedBy=multi-user.target
 6. **Encryption**: Encrypt sensitive data
 7. **Audit Logging**: Track all file transfers
 8. **Access Control**: Implement user permissions
+
+This project focuses on demonstrating architecture and data flow. 
+Authentication, authorization, and encryption strategies are intentionally simplified and should be enhanced for real-world production use.
+
 
 ## Troubleshooting
 
