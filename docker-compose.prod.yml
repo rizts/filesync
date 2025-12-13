@@ -1,0 +1,124 @@
+version: '3.8'
+
+services:
+  server:
+    image: ${REGISTRY:-localhost}/file-transfer-server:${VERSION:-latest}
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: transfer-server-prod
+    ports:
+      - "${SERVER_PORT:-443}:3000"
+    environment:
+      # Server Configuration
+      - PORT=3000
+      - HOST=0.0.0.0
+      - DOWNLOAD_DIR=/app/downloads
+      # File Transfer Settings
+      - FILE_TRANSFER_TIMEOUT=${FILE_TRANSFER_TIMEOUT:-600000}
+      # CORS Settings
+      - ENABLE_CORS=${ENABLE_CORS:-true}
+      - CORS_ORIGIN=${CORS_ORIGIN:-https://yourdomain.com}
+      # Logging
+      - ENABLE_LOGGING=${ENABLE_LOGGING:-true}
+    volumes:
+      # Production volume for downloads
+      - ${DOWNLOAD_PATH:-/var/app/downloads}:/app/downloads
+      # Optional: Logs
+      - ${LOG_PATH:-/var/app/logs}:/app/logs
+    restart: unless-stopped
+    networks:
+      - file-transfer-prod
+    deploy:
+      resources:
+        limits:
+          memory: ${SERVER_MEMORY_LIMIT:-1G}
+          cpus: ${SERVER_CPU_LIMIT:-1.0}
+        reservations:
+          memory: ${SERVER_MEMORY_RESERVE:-512M}
+          cpus: ${SERVER_CPU_RESERVE:-0.5}
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Production clients configuration
+  # Scale this service using: docker-compose up -d --scale client=5
+  client:
+    image: ${REGISTRY:-localhost}/file-transfer-client:${VERSION:-latest}
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    environment:
+      # Server Connection - Use your production domain
+      - SERVER_URL=${SERVER_URL:-wss://api.yourdomain.com/ws}
+      # Client Configuration - Will be set per instance
+      - CLIENT_ID=${CLIENT_ID:-client-${HOSTNAME}}
+      # File Configuration
+      - FILE_PATH=${FILE_PATH:-/app/data/export.bin}
+      - CHUNK_SIZE=${CHUNK_SIZE:-2097152}
+      # Auto-create disabled in production
+      - AUTO_CREATE_FILE=false
+      - AUTO_CREATE_FILE_SIZE=104857600
+      # Reconnection Settings - More aggressive for production
+      - MAX_RECONNECT_ATTEMPTS=${MAX_RECONNECT_ATTEMPTS:-100}
+      - RECONNECT_BASE_DELAY=${RECONNECT_BASE_DELAY:-2000}
+    volumes:
+      # Mount actual data directory
+      - ${CLIENT_DATA_PATH:-/opt/restaurant/data}:/app/data:ro
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - file-transfer-prod
+    deploy:
+      resources:
+        limits:
+          memory: ${CLIENT_MEMORY_LIMIT:-512M}
+          cpus: ${CLIENT_CPU_LIMIT:-0.5}
+        reservations:
+          memory: ${CLIENT_MEMORY_RESERVE:-256M}
+          cpus: ${CLIENT_CPU_RESERVE:-0.25}
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "node index.js"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  file-transfer-prod:
+    driver: bridge
+    name: file-transfer-production
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+# Named volumes for better management
+volumes:
+  downloads:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DOWNLOAD_PATH:-/var/app/downloads}
+  
+  logs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${LOG_PATH:-/var/app/logs}

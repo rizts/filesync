@@ -2,6 +2,33 @@
 
 A robust solution for downloading files from on-premise clients to a cloud server using WebSocket reverse connections with Fastify.
 
+## Architecture Overview
+
+This system uses a **reverse connection pattern** where clients establish persistent WebSocket connections to the server. This allows the server to send commands to clients behind NAT/firewalls without requiring port forwarding.
+
+```
+┌─────────────────┐         WebSocket          ┌──────────────────┐
+│  Cloud Server   │◄────────────────────────────│  On-Premise      │
+│  (Public IP)    │         Connection          │  Client          │
+│                 │                             │  (Private Net)   │
+│  - API/CLI      │─────── File Request ───────►│                  │
+│  - File Store   │◄────── File Chunks ─────────│  - data.bin      │
+└─────────────────┘                             └──────────────────┘
+```
+
+## Features
+
+- ✅ **Environment-based Configuration**: All settings via .env files
+- ✅ Persistent WebSocket connections from clients to server
+- ✅ Support for large files (100MB+) with chunked transfer
+- ✅ Multiple simultaneous client connections
+- ✅ RESTful API to trigger file downloads
+- ✅ CLI command for file downloads
+- ✅ Connection health monitoring
+- ✅ Automatic reconnection on client side
+- ✅ Progress tracking and error handling
+- ✅ Configurable chunk sizes and timeouts
+
 ## Project Structure
 
 ```
@@ -13,10 +40,100 @@ project/
 │   ├── .env               # Server configuration (create from .env.example)
 │   ├── .env.example       # Server configuration template
 │   └── downloads/         # Downloaded files storage
+├── client/
+│   ├── index.js           # Client application
+│   ├── package.json
+│   ├── .env               # Client configuration (create from .env.example)
+│   ├── .env.example       # Client configuration template
+│   └── data.bin           # File to be transferred
 └── README.md
 ```
 
 ## Installation
+
+### Method 1: Docker (Recommended)
+
+Docker installation is the easiest way to get started. Both server and client can run as containers.
+
+#### Prerequisites
+- Docker installed ([Get Docker](https://docs.docker.com/get-docker/))
+- Docker Compose installed (included with Docker Desktop)
+
+#### Quick Start with Docker
+
+```bash
+# Clone or create the project structure
+mkdir file-transfer-system
+cd file-transfer-system
+
+# Create configuration files
+cp server/.env.example server/.env
+cp client/.env.example client/.env
+
+# Edit configuration files
+nano server/.env
+nano client/.env
+
+# Start everything with Docker Compose
+docker-compose up -d
+
+# View logs
+docker-compose logs -f
+
+# Stop everything
+docker-compose down
+```
+
+#### Running Individual Containers
+
+**Server:**
+```bash
+cd server
+
+# Build image
+docker build -t filesync-server .
+
+# Run container
+docker run -d \
+  --name transfer-server \
+  -p 3000:3000 \
+  -v $(pwd)/downloads:/app/downloads \
+  --env-file .env \
+  filesync-server
+
+# View logs
+docker logs -f transfer-server
+```
+
+**Client:**
+```bash
+cd client
+
+# Build image
+docker build -t filesync-client .
+
+# Run container
+docker run -d \
+  --name transfer-client-001 \
+  --env-file .env \
+  -e CLIENT_ID=restaurant-001 \
+  filesync-client
+
+# View logs
+docker logs -f transfer-client-001
+```
+
+**Multiple Clients:**
+```bash
+# Start multiple clients with different IDs
+docker run -d --name client-001 -e CLIENT_ID=restaurant-001 --env-file .env filesync-client
+docker run -d --name client-002 -e CLIENT_ID=restaurant-002 --env-file .env filesync-client
+docker run -d --name client-003 -e CLIENT_ID=restaurant-003 --env-file .env filesync-client
+```
+
+### Method 2: Manual Installation (Node.js)
+
+#### Server Setup
 
 ```bash
 cd server
@@ -28,7 +145,21 @@ cp .env.example .env
 nano .env
 ```
 
+#### Client Setup
+
+```bash
+cd client
+npm install
+
+# Create configuration file
+cp .env.example .env
+# Edit .env with your settings
+nano .env
+```
+
 ## Configuration
+
+### Server Configuration (server/.env)
 
 ```bash
 # Server Configuration
@@ -49,6 +180,30 @@ CORS_ORIGIN=*                  # Allowed origins
 ENABLE_LOGGING=true            # Enable detailed logging
 ```
 
+### Client Configuration (client/.env)
+
+```bash
+# Server Connection
+SERVER_URL=ws://localhost:3000/ws    # WebSocket URL
+
+# Client Configuration
+CLIENT_ID=restaurant-001             # Unique client identifier
+
+# File Configuration
+FILE_PATH=./data.bin                 # Path to file to send
+CHUNK_SIZE=1048576                   # Chunk size (1MB)
+
+# Auto-create file
+AUTO_CREATE_FILE=true                # Create sample file if missing
+AUTO_CREATE_FILE_SIZE=104857600      # File size (100MB)
+
+# Reconnection Settings
+MAX_RECONNECT_ATTEMPTS=10            # Max reconnection attempts
+RECONNECT_BASE_DELAY=1000            # Base delay in ms
+```
+
+## Usage
+
 ### Starting the Server
 
 ```bash
@@ -58,7 +213,52 @@ node index.js
 
 The server will start using settings from `.env` file.
 
+### Starting Clients
+
+You can start multiple clients with different configurations:
+
+**Option 1: Using separate .env files**
+
+```bash
+# Create different .env files for each client
+cd client
+
+# Client 1
+cp .env.example .env.restaurant-001
+# Edit CLIENT_ID=restaurant-001 in .env.restaurant-001
+
+# Client 2
+cp .env.example .env.restaurant-002
+# Edit CLIENT_ID=restaurant-002 in .env.restaurant-002
+
+# Start them
+node -r dotenv/config index.js dotenv_config_path=.env.restaurant-001
+node -r dotenv/config index.js dotenv_config_path=.env.restaurant-002
+```
+
+**Option 2: Using environment variables**
+
+```bash
+# Terminal 1 - Restaurant 1
+cd client
+CLIENT_ID=restaurant-001 node index.js
+
+# Terminal 2 - Restaurant 2
+cd client
+CLIENT_ID=restaurant-002 node index.js
+```
+
+**Option 3: Using .env file (single client)**
+
+```bash
+cd client
+# Edit .env and set CLIENT_ID=restaurant-001
+node index.js
+```
+
 ### Triggering File Downloads
+
+#### Method 1: REST API
 
 ```bash
 # Download file from a specific client
@@ -68,6 +268,21 @@ curl -X POST http://localhost:3000/api/download \
 
 # List connected clients
 curl http://localhost:3000/api/clients
+```
+
+#### Method 2: CLI Command
+
+```bash
+cd server
+
+# Download from a specific client
+node cli.js download restaurant-001
+
+# List all connected clients
+node cli.js list
+
+# Show help
+node cli.js help
 ```
 
 ## API Endpoints
@@ -119,6 +334,8 @@ Health check endpoint.
 
 ## Configuration Options Explained
 
+### Server Options
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | 3000 | Port number for the server |
@@ -129,6 +346,279 @@ Health check endpoint.
 | `CORS_ORIGIN` | * | Allowed CORS origins |
 | `ENABLE_LOGGING` | true | Enable detailed logging |
 
+### Client Options
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SERVER_URL` | ws://localhost:3000/ws | Server WebSocket URL |
+| `CLIENT_ID` | Auto-generated | Unique client identifier |
+| `FILE_PATH` | ./data.bin | Path to file to transfer |
+| `CHUNK_SIZE` | 1048576 | Transfer chunk size (1MB) |
+| `AUTO_CREATE_FILE` | true | Create sample file if missing |
+| `AUTO_CREATE_FILE_SIZE` | 104857600 | Sample file size (100MB) |
+| `MAX_RECONNECT_ATTEMPTS` | 10 | Maximum reconnection attempts |
+| `RECONNECT_BASE_DELAY` | 1000 | Base reconnection delay in ms |
+
+### Chunk Size Recommendations
+
+- **Small files (<10MB)**: 512KB - 1MB
+- **Medium files (10-100MB)**: 1MB - 2MB
+- **Large files (>100MB)**: 2MB - 5MB
+
+Larger chunks provide faster transfer but use more memory.
+
+## File Transfer Protocol
+
+The system uses a custom protocol over WebSocket:
+
+1. **Registration**: Client registers with server
+```json
+{
+  "type": "register",
+  "clientId": "restaurant-001",
+  "timestamp": "2024-01-15T10:00:00.000Z"
+}
+```
+
+2. **Request**: Server sends file request
+```json
+{
+  "type": "file_request",
+  "requestId": "req_1234567890_abc123"
+}
+```
+
+3. **Metadata**: Client responds with file info
+```json
+{
+  "type": "file_metadata",
+  "requestId": "req_1234567890_abc123",
+  "filename": "data.bin",
+  "size": 104857600,
+  "chunks": 100
+}
+```
+
+4. **Chunks**: Client sends file in chunks
+```json
+{
+  "type": "file_chunk",
+  "requestId": "req_1234567890_abc123",
+  "chunkIndex": 0,
+  "data": "base64-encoded-data"
+}
+```
+
+5. **Complete**: Final confirmation
+```json
+{
+  "type": "file_complete",
+  "requestId": "req_1234567890_abc123"
+}
+```
+
+## Production Deployment
+
+### Server Deployment
+
+1. **Set production environment variables**
+```bash
+# Production .env
+PORT=443
+HOST=0.0.0.0
+DOWNLOAD_DIR=/var/app/downloads
+FILE_TRANSFER_TIMEOUT=600000
+ENABLE_CORS=true
+CORS_ORIGIN=https://yourdomain.com
+ENABLE_LOGGING=true
+```
+
+2. **Use process manager (PM2)**
+```bash
+npm install -g pm2
+pm2 start index.js --name filesync-server
+pm2 save
+pm2 startup
+```
+
+3. **Setup reverse proxy (Nginx)**
+```nginx
+server {
+    listen 443 ssl;
+    server_name your-server.com;
+
+    location /ws {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    location /api {
+        proxy_pass http://localhost:3000;
+    }
+}
+```
+
+### Client Deployment
+
+1. **Configure production settings**
+```bash
+# Production .env
+SERVER_URL=wss://your-server.com/ws
+CLIENT_ID=restaurant-001
+FILE_PATH=/opt/app/data.bin
+CHUNK_SIZE=2097152
+AUTO_CREATE_FILE=false
+MAX_RECONNECT_ATTEMPTS=50
+RECONNECT_BASE_DELAY=2000
+```
+
+2. **Run as system service (systemd)**
+```ini
+[Unit]
+Description=File Transfer Client
+After=network.target
+
+[Service]
+Type=simple
+User=app
+WorkingDirectory=/opt/filesync-client
+EnvironmentFile=/opt/filesync-client/.env
+ExecStart=/usr/bin/node index.js
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Security Considerations
+
+⚠️ **Important**: This example is for demonstration. For production:
+
+1. **Use WSS (WebSocket Secure)**: Configure TLS/SSL certificates
+2. **Implement Authentication**: Add JWT tokens or API keys
+3. **Validate Inputs**: Sanitize all client inputs
+4. **Rate Limiting**: Prevent abuse
+5. **File Validation**: Check file types and sizes
+6. **Encryption**: Encrypt sensitive data
+7. **Audit Logging**: Track all file transfers
+8. **Access Control**: Implement user permissions
+
+## Troubleshooting
+
+### Client Cannot Connect
+
+**Check environment variables:**
+```bash
+# Verify .env file exists
+cat client/.env
+
+# Check SERVER_URL is correct
+# Should match server's ws://HOST:PORT/ws
+```
+
+**Check server is running:**
+```bash
+curl http://localhost:3000/health
+```
+
+### File Transfer Fails
+
+**Verify file permissions:**
+```bash
+# Client side - check read permissions
+ls -la client/data.bin
+
+# Server side - check write permissions
+ls -ld server/downloads
+```
+
+**Check configuration:**
+- Ensure `FILE_PATH` in client .env points to existing file
+- Verify `DOWNLOAD_DIR` in server .env is writable
+- Check `FILE_TRANSFER_TIMEOUT` is sufficient for large files
+
+### Configuration Not Loading
+
+**Verify .env file:**
+```bash
+# Check .env file exists
+ls -la server/.env client/.env
+
+# Verify format (no spaces around =)
+cat server/.env
+
+# Correct:   PORT=3000
+# Incorrect: PORT = 3000
+```
+
+### High Memory Usage
+
+**Adjust chunk size:**
+```bash
+# In client/.env, reduce chunk size
+CHUNK_SIZE=524288  # 512KB instead of 1MB
+```
+
+## Environment Variables Priority
+
+Configuration is loaded in this order (later overrides earlier):
+
+1. Default values in code
+2. `.env` file
+3. Environment variables
+4. Command line arguments
+
+Example:
+```bash
+# .env has PORT=3000
+# This command overrides it to use PORT=8080
+PORT=8080 node index.js
+```
+
+## Examples
+
+### Development Setup
+
+```bash
+# Server .env
+PORT=3000
+HOST=localhost
+DOWNLOAD_DIR=./downloads
+ENABLE_LOGGING=true
+
+# Client .env
+SERVER_URL=ws://localhost:3000/ws
+CLIENT_ID=dev-client-001
+AUTO_CREATE_FILE=true
+```
+
+### Production Setup
+
+```bash
+# Server .env
+PORT=443
+HOST=0.0.0.0
+DOWNLOAD_DIR=/var/app/data/downloads
+FILE_TRANSFER_TIMEOUT=600000
+ENABLE_CORS=true
+CORS_ORIGIN=https://app.example.com
+ENABLE_LOGGING=true
+
+# Client .env
+SERVER_URL=wss://api.example.com/ws
+CLIENT_ID=prod-restaurant-tokyo-001
+FILE_PATH=/opt/restaurant/data/export.bin
+CHUNK_SIZE=2097152
+AUTO_CREATE_FILE=false
+MAX_RECONNECT_ATTEMPTS=100
+```
+
 ## License
 
 MIT
+
+## Contributing
+
+Contributions are welcome! Please submit pull requests or open issues for bugs and feature requests.

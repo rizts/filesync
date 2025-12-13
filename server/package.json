@@ -1,5 +1,5 @@
 {
-  "name": "filesync/server",
+  "name": "filesync-server",
   "version": "1.0.0",
   "description": "Cloud server for receiving files from on-premise clients",
   "main": "index.js",
